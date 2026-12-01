@@ -24,6 +24,11 @@ on:
         required: false
         default: true
         type: boolean
+      build_linux:
+        description: "Build Linux archives when enabled in packaging.json."
+        required: false
+        default: true
+        type: boolean
       artifact_name_prefix:
         description: "Optional artifact name prefix. Defaults to the caller repository name."
         required: false
@@ -110,12 +115,59 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ inputs.artifact_retention_days }}
 
+  linux_config:
+    name: Check Linux packaging configuration
+    if: ${{ inputs.build_linux }}
+    runs-on: ubuntu-24.04
+    outputs:
+      enabled: ${{ steps.config.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: packaging.json
+          sparse-checkout-cone-mode: false
+      - id: config
+        run: |
+          enabled=false
+          if [[ -f packaging.json ]]; then
+            enabled=$(jq -r 'if type == "array" then .[0] else . end | .Linux != null' packaging.json)
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Build Linux archives
+    needs: linux_config
+    if: ${{ needs.linux_config.outputs.enabled == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ inputs.dotnet_version }}
+      - name: Build Linux archives
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 Installer/pack.py --version "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact_name_prefix || github.event.repository.name }}-linux-archives-${{ inputs.version }}
+          path: dist/linux/*.tar.gz
+          if-no-files-found: error
+          retention-days: ${{ inputs.artifact_retention_days }}
+
   release:
     name: Create release
     needs:
       - windows
       - macos
-    if: ${{ always() && !cancelled() && inputs.create_release && (inputs.build_windows || inputs.build_macos) && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && (needs.macos.result == 'success' || needs.macos.result == 'skipped') }}
+      - linux_config
+      - linux
+    if: >-
+      ${{ always() && !cancelled() && inputs.create_release &&
+          !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') &&
+          (needs.windows.result == 'success' || needs.macos.result == 'success' || needs.linux.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -141,7 +193,7 @@ jobs:
             echo "Tag ${tag} already exists."
             exit 1
           fi
-          mapfile -t installers < <(find release-assets -type f \( -name '*.exe' -o -name '*.dmg' \) -print | sort)
+          mapfile -t installers < <(find release-assets -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.tar.gz' \) -print | sort)
           if [ "${#installers[@]}" -eq 0 ]; then
             echo "No installer files were downloaded."
             exit 1

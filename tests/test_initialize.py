@@ -25,17 +25,18 @@ class InitializeTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_platforms_use_shared_templates_and_matching_workflow(self):
-        for platform in ('windows', 'macos', 'both'):
+        for platform in ('windows', 'macos', 'linux', 'both', 'all'):
             with self.subTest(platform=platform):
                 pack.initialize('Demo.csproj', platform, '1.1')
                 cfg = json.loads((self.root / 'packaging.json').read_text())
                 workflow = (self.root / '.github/workflows/installers.yml').read_text()
-                self.assertEqual(platform == 'windows', cfg['Mac'] is None)
-                self.assertEqual(platform == 'macos', cfg['Win'] is None)
+                self.assertEqual(platform in ('windows', 'linux'), cfg['Mac'] is None)
+                self.assertEqual(platform in ('macos', 'linux'), cfg['Win'] is None)
+                self.assertEqual(platform in ('linux', 'all'), 'Linux' in cfg)
                 if cfg['Win']:
                     self.assertEqual('Installer/templates/inno.iss', cfg['Win']['InnoScript'])
-                self.assertIn('build_windows: ' + str(platform != 'macos').lower(), workflow)
-                self.assertIn('build_macos: ' + str(platform != 'windows').lower(), workflow)
+                self.assertIn('build_windows: ' + str(cfg['Win'] is not None).lower(), workflow)
+                self.assertIn('build_macos: ' + str(cfg['Mac'] is not None).lower(), workflow)
                 self.assertIn('default: "1.1"', workflow)
                 self.assertIn('${{ inputs.version }}', workflow)
                 self.assertEqual(self.source, self.project.read_text())

@@ -4,7 +4,7 @@
 
 **DTC.Installer** is a cross‑platform packaging helper for .NET applications.
 It is designed to live *inside* your repo (often as a Git submodule) and give you
-a single, repeatable command to produce installable artifacts for Windows and macOS.
+a single, repeatable command to package applications for Windows, macOS and Linux.
 
 The goal is not to replace platform‑native tooling, but to *orchestrate it consistently*
 with minimal configuration and sensible defaults.
@@ -42,7 +42,9 @@ Once configured, packaging your app is a **one‑command operation**.
 
 For command-line applications, the DMG contains a native `.pkg` that installs the payload beneath `/usr/local/lib` and exposes the command through `/usr/local/bin`.
 
-(Linux support is intentionally deferred but the structure allows it to be added cleanly.)
+### Linux
+
+Add `"Linux": { "RuntimeIdentifiers": ["linux-x64"] }` to `packaging.json` and update the Installer submodule to a version with Linux support. The shared workflow builds one `.tar.gz` per listed runtime on Ubuntu. Each archive extracts into a directory named after the product and preserves executable permissions. Set the workflow input `build_linux` to `false` to skip it for a particular run.
 
 ---
 
@@ -71,7 +73,7 @@ For command-line applications, the DMG contains a native `.pkg` that installs th
    python Installer/pack.py --init --project MyApp/MyApp.csproj --platform windows --version 1.1
    ```
 
-   Choose `windows`, `macos`, or `both` (`windows` is the default). The explicit
+   Choose `windows` (the default), `macos`, `linux`, `both` (Windows and macOS), or `all`. The explicit
    project avoids selecting a test project or submodule. SDK-style projects are
    required; legacy projects need migration or a custom build integration.
 
@@ -255,17 +257,18 @@ jobs:
 
 Set `dotnet_version: 10.0.x` in the caller's `with` block to select the .NET 10 SDK.
 The optional input also accepts newline-separated versions. When omitted, it
-preserves the existing SDK defaults: `8.0.x` and `9.0.x`, on both platforms.
+preserves the existing SDK defaults: `8.0.x` and `9.0.x`.
 
 The reusable workflow checks out the caller repository with submodules enabled,
 runs `Installer/pack.py --version ...`, and uploads:
 
 - `dist/win/*.exe` from a Windows runner.
 - `dist/mac/*.dmg` from a macOS runner.
+- `dist/linux/*.tar.gz` from an Ubuntu runner when Linux packaging is enabled.
 
 When `create_release` is enabled, the workflow downloads the build artifacts,
 creates the `v<version>` tag and a `<Repository> v<version>` GitHub Release with
-generated release notes, and attaches the `.exe` and `.dmg` installers. Existing
+generated release notes, and attaches the selected installers and archives. Existing
 tags are not overwritten. When disabled, the installers remain available only as
 workflow artifacts.
 

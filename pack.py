@@ -4,8 +4,7 @@
 """
 Reusable packaging helper for .NET projects.
 
-Currently drives the Windows/Inno Setup packaging flow. Additional
-platform support can be layered in later without impacting consumers.
+Builds Windows installers, macOS disk images and Linux archives.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -154,7 +154,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--init", action="store_true", help="Create packaging.json and a GitHub workflow without building.")
     parser.add_argument("--project", help="Project path, required with --init.")
-    parser.add_argument("--platform", choices=("windows", "macos", "both"), help="Platforms for --init (default: windows).")
+    parser.add_argument("--platform", choices=("windows", "macos", "linux", "both", "all"), help="Platforms for --init (default: windows).")
     args = parser.parse_args(argv)
     if args.init and not args.project:
         parser.error("--init requires --project, e.g. App/App.csproj")
@@ -522,17 +522,19 @@ def initialize(project_name: str, platform: str, version: str | None) -> None:
     if not project_xml.get("Sdk") and not any(node.tag == "Sdk" for node in project_xml):
         raise PackagingError("The standard setup requires an SDK-style project supporting dotnet publish.")
     cfg = default_cfg(project, version)
-    if platform == "windows":
+    if platform in ("windows", "linux"):
         cfg["Mac"] = None
-    elif platform == "macos":
+    if platform in ("macos", "linux"):
         cfg["Win"] = None
+    if platform in ("linux", "all"):
+        cfg["Linux"] = {"RuntimeIdentifiers": ["linux-x64"]}
     cfg["PublishArgs"] = ["-c", "Release", "--self-contained", "true"]
     template = Path(__file__).resolve().parent / "templates" / "installers.yml"
     workflow_text = template.read_text(encoding="utf-8")
     for token, value in {
         "Version": cfg["Version"],
-        "BuildWindows": str(platform != "macos").lower(),
-        "BuildMacOS": str(platform != "windows").lower(),
+        "BuildWindows": str(cfg["Win"] is not None).lower(),
+        "BuildMacOS": str(cfg["Mac"] is not None).lower(),
     }.items():
         workflow_text = workflow_text.replace("{{" + token + "}}", value)
     workflow.parent.mkdir(parents=True, exist_ok=True)
@@ -1089,6 +1091,20 @@ def package_macos(cfg: dict, publish_dir: Path, version: str, rid: str) -> None:
     log(f"[mac] Disk image ({rid}) written to {dist_dir / dmg_name}")
 
 
+def package_linux(cfg: dict, publish_dir: Path, version: str, rid: str) -> None:
+    product = cfg["ProductName"]
+    ensure_executable(publish_dir / (cfg.get("Executable") or product))
+    dist_dir = ROOT / "dist" / "linux"
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    archive = dist_dir / f"{product}-{version}-{rid}.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(publish_dir, arcname=product)
+        license_file = ROOT / "LICENSE"
+        if license_file.is_file() and not (publish_dir / "LICENSE").exists():
+            tar.add(license_file, arcname=f"{product}/LICENSE")
+    log(f"[linux] Created {archive}")
+
+
 def main() -> None:
     args = parse_args()
     if args.init:
@@ -1126,8 +1142,20 @@ def main() -> None:
                 package_macos(cfg, publish_dir, version, mac_rid)
             any_packaged = True
 
+    linux_cfg = cfg.get("Linux")
+    if sys.platform == "linux" and linux_cfg is not None:
+        if not isinstance(linux_cfg, dict):
+            raise PackagingError("Linux must be an object in packaging.json.")
+        runtime_ids = normalize_runtime_identifiers(linux_cfg.get("RuntimeIdentifiers", ["linux-x64"]))
+        if not runtime_ids or any(not re.fullmatch(r"linux-[a-z0-9-]+", rid) for rid in runtime_ids):
+            raise PackagingError("Linux.RuntimeIdentifiers must contain Linux runtime identifiers.")
+        for rid in runtime_ids:
+            publish_dir, version = publish_project(cfg, rid)
+            package_linux(cfg, publish_dir, version, rid)
+        any_packaged = True
+
     if not any_packaged:
-        log("No packaging targets were executed. Enable Win or Mac sections in packaging.json.")
+        log("No packaging targets were executed. Enable a section for this platform in packaging.json.")
 
 
 if __name__ == "__main__":
