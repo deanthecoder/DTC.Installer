@@ -166,19 +166,38 @@ jobs:
       - linux
     if: >-
       ${{ always() && !cancelled() && inputs.create_release &&
-          !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') &&
-          (needs.windows.result == 'success' || needs.macos.result == 'success' || needs.linux.result == 'success') }}
+          (!inputs.build_windows || needs.windows.result == 'success') &&
+          (!inputs.build_macos || needs.macos.result == 'success') &&
+          (!inputs.build_linux || (needs.linux_config.result == 'success' &&
+            (needs.linux_config.outputs.enabled == 'false' || needs.linux.result == 'success'))) &&
+          (inputs.build_windows || inputs.build_macos || needs.linux_config.outputs.enabled == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
+    env:
+      ARTIFACT_PREFIX: ${{ inputs.artifact_name_prefix || github.event.repository.name }}
     steps:
-      - name: Download installer artifacts
+      - name: Download Windows installer
+        if: inputs.build_windows
         uses: actions/download-artifact@v7
         with:
-          pattern: ${{ inputs.artifact_name_prefix || github.event.repository.name }}-*-${{ inputs.version }}
+          name: ${{ env.ARTIFACT_PREFIX }}-windows-installer-${{ inputs.version }}
           path: release-assets
-          merge-multiple: true
+
+      - name: Download macOS disk images
+        if: inputs.build_macos
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_PREFIX }}-macos-dmgs-${{ inputs.version }}
+          path: release-assets
+
+      - name: Download Linux archives
+        if: needs.linux_config.outputs.enabled == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_PREFIX }}-linux-archives-${{ inputs.version }}
+          path: release-assets
 
       - name: Create GitHub release
         shell: bash
