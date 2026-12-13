@@ -1,6 +1,7 @@
 import stat
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -67,36 +68,48 @@ class CommandLineConfigTests(unittest.TestCase):
         self.assertIn("    <Version>1.2</Version>\n    <AssemblyName>brain</AssemblyName>", updated)
 
     def test_windows_package_uses_runner_temp_then_copies_installer(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            publish_dir = root / "publish"
-            publish_dir.mkdir()
-            (publish_dir / "brain.exe").touch()
-            template = root / "inno.iss"
-            template.write_text("{{OutputDir}}\n{{OutputBase}}\n", encoding="utf-8")
-            runner_temp = root / "runner-temp"
-            cfg = {
-                "ProductName": "Brain",
-                "Executable": "brain",
-                "CommandLine": {"Name": "brain"},
-                "Win": {"Executable": "brain.exe", "InnoScript": "inno.iss"},
-            }
+        for portable in (False, True):
+            with self.subTest(portable=portable):
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    publish_dir = root / "publish"
+                    publish_dir.mkdir()
+                    (publish_dir / "brain.exe").touch()
+                    (publish_dir / "runtime.dll").write_bytes(b"runtime")
+                    (publish_dir / "Assets").mkdir()
+                    (publish_dir / "Assets" / "data.bin").write_bytes(b"asset content")
+                    (root / "LICENSE").write_text("license content")
+                    template = root / "inno.iss"
+                    template.write_text("{{OutputDir}}\n{{OutputBase}}\n", encoding="utf-8")
+                    runner_temp = root / "runner-temp"
+                    cfg = {
+                        "ProductName": "Brain",
+                        "Executable": "brain",
+                        "CommandLine": {"Name": "brain"},
+                        "Win": {"Executable": "brain.exe", "InnoScript": "inno.iss", **({"PortableZip": True} if portable else {})},
+                    }
 
-            def compile_installer(_command):
-                output_dir = runner_temp / "dtc-installer-output"
-                (output_dir / "Brain-1.0-win-x64.exe").touch()
+                    def compile_installer(_command):
+                        output_dir = runner_temp / "dtc-installer-output"
+                        (output_dir / "Brain-1.0-win-x64.exe").touch()
 
-            with mock.patch.object(pack, "ROOT", root), \
-                 mock.patch.object(pack, "WORK_ROOT", root / ".work"), \
-                 mock.patch.object(pack, "locate_inno_compiler", return_value="iscc"), \
-                 mock.patch.object(pack, "sh", side_effect=compile_installer), \
-                 mock.patch.dict(pack.os.environ, {"DTC_INSTALLER_OUTPUT_DIR": str(runner_temp / "dtc-installer-output")}):
-                pack.package_windows(cfg, publish_dir, "1.0", "win-x64")
+                    with mock.patch.object(pack, "ROOT", root), \
+                         mock.patch.object(pack, "WORK_ROOT", root / ".work"), \
+                         mock.patch.object(pack, "locate_inno_compiler", return_value="iscc"), \
+                         mock.patch.object(pack, "sh", side_effect=compile_installer), \
+                         mock.patch.dict(pack.os.environ, {"DTC_INSTALLER_OUTPUT_DIR": str(runner_temp / "dtc-installer-output")}):
+                        pack.package_windows(cfg, publish_dir, "1.0", "win-x64")
 
-            generated = (root / ".work" / "windows" / "inno_generated.iss").read_text(encoding="utf-8")
-            self.assertIn(str(runner_temp / "dtc-installer-output"), generated)
-            self.assertTrue((root / "dist" / "win" / "Brain-1.0-win-x64.exe").exists())
-
+                    generated = (root / ".work" / "windows" / "inno_generated.iss").read_text(encoding="utf-8")
+                    self.assertIn(str(runner_temp / "dtc-installer-output"), generated)
+                    self.assertTrue((root / "dist" / "win" / "Brain-1.0-win-x64.exe").exists())
+                    archive = root / "dist" / "win" / "Brain-1.0-win-x64-portable.zip"
+                    self.assertEqual(portable, archive.exists())
+                    if portable:
+                        with zipfile.ZipFile(archive) as output:
+                            self.assertEqual({"Brain/brain.exe", "Brain/runtime.dll", "Brain/Assets/data.bin", "Brain/LICENSE"}, set(output.namelist()))
+                            self.assertEqual(b"asset content", output.read("Brain/Assets/data.bin"))
+                            self.assertEqual(b"license content", output.read("Brain/LICENSE"))
 
 if __name__ == "__main__":
     unittest.main()

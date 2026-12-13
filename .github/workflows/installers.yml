@@ -79,7 +79,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact_name_prefix || github.event.repository.name }}-windows-installer-${{ inputs.version }}
-          path: dist/win/*.exe
+          path: |
+            dist/win/*.exe
+            dist/win/*.zip
           if-no-files-found: error
           retention-days: ${{ inputs.artifact_retention_days }}
 
@@ -212,7 +214,7 @@ jobs:
             echo "Tag ${tag} already exists."
             exit 1
           fi
-          mapfile -t installers < <(find release-assets -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.tar.gz' \) -print | sort)
+          mapfile -t installers < <(find release-assets -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.dmg' -o -name '*.tar.gz' \) -print | sort)
           if [ "${#installers[@]}" -eq 0 ]; then
             echo "No installer files were downloaded."
             exit 1

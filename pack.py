@@ -20,6 +20,7 @@ import sys
 import tarfile
 import time
 import uuid
+import zipfile
 import xml.etree.ElementTree as ET
 import configparser
 from pathlib import Path
@@ -830,6 +831,25 @@ def package_windows(cfg: dict, publish_dir: Path, version: str, rid: str) -> Non
         raise PackagingError(f"Inno Setup did not create the expected installer: {installer}")
     shutil.copy2(installer, dist_dir / installer.name)
     log(f"[win] Installer written to {dist_dir}")
+    if win_cfg.get("PortableZip", False):
+        package_windows_zip(cfg, publish_dir, version, rid)
+
+
+def package_windows_zip(cfg: dict, publish_dir: Path, version: str, rid: str) -> None:
+    """Archive the published application alongside the installer, beneath a product folder."""
+    product = cfg["ProductName"]
+    dist_dir = ROOT / "dist" / "win"
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    archive = dist_dir / f"{product}-{version}-{rid}-portable.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
+        for path in sorted(publish_dir.rglob("*")):
+            if path.is_file():
+                output.write(path, arcname=(Path(product) / path.relative_to(publish_dir)).as_posix())
+        license_file = ROOT / "LICENSE"
+        if license_file.is_file() and not (publish_dir / "LICENSE").exists():
+            output.write(license_file, arcname=f"{product}/LICENSE")
+    log(f"[win] Portable ZIP written to {archive}")
+
 
 
 def copy_publish_tree(src: Path, dest: Path) -> None:
